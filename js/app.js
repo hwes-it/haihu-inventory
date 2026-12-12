@@ -404,7 +404,7 @@ function readForm() {
   const life = parseInt($("f-useful-life").value, 10);
   return {
     property_no: $("f-property-no").value.trim(),
-    device_type: $("f-device-type").value || null,
+    device_type: normalizeDeviceType($("f-device-type").value),
     brand: $("f-brand").value.trim() || null,
     model: $("f-model").value.trim() || null,
     serial_no: $("f-serial-no").value.trim() || null,
@@ -500,8 +500,19 @@ async function saveDevice(event) {
 
     const photoPath = await uploadPhoto(form.property_no);
     const nowIso = new Date().toISOString();
+    // 拍照盤點找到既有紀錄時，表單空白欄位不覆蓋清冊已有的資料
+    // （明確按「編輯」進來時 editingId 有值，仍可清空欄位）
+    const mergedForm = { ...form };
+    if (existing && !editingId) {
+      for (const key of ["device_type", "brand", "model", "serial_no",
+        "acquired_year", "custodian", "useful_life_years", "storage_location", "note"]) {
+        if (mergedForm[key] === null || mergedForm[key] === "") {
+          mergedForm[key] = existing[key] ?? null;
+        }
+      }
+    }
     const payload = {
-      ...form,
+      ...mergedForm,
       room_id: currentRoomId,
       last_inventoried_at: nowIso,
       last_inventoried_by: currentUser.email,
@@ -682,11 +693,63 @@ function downloadTemplate() {
 }
 
 const STATUS_FROM_LABEL = {
-  "正常": "normal", "故障": "faulty", "待修": "repair",
-  "待報廢": "retired", "待確認": "unknown",
+  "正常": "normal", "故障": "faulty", "損壞": "faulty",
+  "待修": "repair", "維修中": "repair", "送修": "repair",
+  "待報廢": "retired", "報廢": "retired", "待確認": "unknown",
   normal: "normal", faulty: "faulty", repair: "repair",
   retired: "retired", unknown: "unknown",
 };
+
+/* 設備類型統一名稱：標籤/清冊寫「行動電話機」一律存「手機」 */
+function normalizeDeviceType(value) {
+  const v = String(value ?? "").trim();
+  if (!v) return null;
+  return v === "行動電話機" ? "手機" : v;
+}
+
+/* 取得年份欄可能是民國年、民國日期字串、西元日期或 Excel 日期 */
+function parseAcquiredYear(value) {
+  if (value instanceof Date && !Number.isNaN(value.getTime())) {
+    return value.getFullYear();
+  }
+  const y = parseInt(String(value ?? "").trim(), 10);
+  return Number.isFinite(y) && y > 0 && y < 3000 ? y : null;
+}
+
+function firstText(row, keys) {
+  for (const key of keys) {
+    const v = String(row[key] ?? "").trim();
+    if (v) return v;
+  }
+  return "";
+}
+
+/*
+ * 清冊匯入合併：清冊有填的欄位才更新，空白不覆蓋既有紀錄；
+ * 沒有「狀態」欄時不把已盤到的故障/待修重置成正常；
+ * 沒有「教室」欄時不清空已盤點的教室。
+ */
+function mergeImportPayload(existing, fields) {
+  const pick = (key) => {
+    const v = fields[key];
+    if (v !== null && v !== undefined && v !== "") return v;
+    return existing ? (existing[key] ?? null) : null;
+  };
+  return {
+    property_no: fields.property_no,
+    room_id: fields.room_id || (existing ? existing.room_id ?? null : null),
+    device_type: pick("device_type"),
+    brand: pick("brand"),
+    model: pick("model"),
+    serial_no: pick("serial_no"),
+    acquired_year: pick("acquired_year"),
+    custodian: pick("custodian"),
+    useful_life_years: pick("useful_life_years"),
+    storage_location: pick("storage_location"),
+    status: fields.status || (existing ? existing.status : "normal"),
+    note: pick("note"),
+  };
+}
 
 async function importExcel(file) {
   if (!file || !canWrite()) return;
@@ -694,15 +757,19 @@ async function importExcel(file) {
   setMsg("manage-msg", "匯入中…");
   try {
     const buf = await file.arrayBuffer();
-    const wb = window.XLSX.read(buf);
+    const wb = window.XLSX.read(buf, { cellDates: true });
     const sheet = wb.Sheets[wb.SheetNames[0]];
     const rows = window.XLSX.utils.sheet_to_json(sheet);
     let ok = 0, skipped = 0;
+    const seen = new Set();
 
     for (const row of rows) {
       const propertyNo = String(row["財產編號"] ?? row.property_no ?? "").trim();
       const roomLabel = String(row["教室"] ?? row.room ?? "").trim();
       if (!propertyNo || propertyNo.startsWith("範例")) { skipped++; continue; }
+      // 同一份清冊裡財產編號重複時只匯入第一筆，避免後列默默蓋掉前列
+      if (seen.has(propertyNo)) { skipped++; continue; }
+      seen.add(propertyNo);
 
       let roomId = null;
       if (roomLabel) {
@@ -717,29 +784,31 @@ async function importExcel(file) {
         }
         roomId = room.id;
       }
-      const year = parseInt(row["取得年份"] ?? row.acquired_year, 10);
       const life = parseInt(row["使用年限"] ?? row.useful_life_years, 10);
-      const payload = {
+      const statusText = String(row["狀態"] ?? "").trim();
+      const existing = devices.find((d) => d.property_no === propertyNo) || null;
+      const payload = mergeImportPayload(existing, {
         property_no: propertyNo,
         room_id: roomId,
-        device_type: String(row["設備類型"] ?? "").trim() || null,
-        brand: String(row["廠牌"] ?? "").trim() || null,
-        model: String(row["型號"] ?? "").trim() || null,
-        serial_no: String(row["序號"] ?? "").trim() || null,
-        acquired_year: Number.isFinite(year) ? year : null,
-        custodian: String(row["保管單位/人"] ?? row["保管人"] ?? "").trim() || null,
+        // 學校清冊欄名可能跟標籤一樣叫「財產名稱」「取得日期」，一併認
+        device_type: normalizeDeviceType(firstText(row, ["設備類型", "財產名稱"])),
+        brand: firstText(row, ["廠牌", "品牌"]) || null,
+        model: firstText(row, ["型號"]) || null,
+        serial_no: firstText(row, ["序號"]) || null,
+        acquired_year: parseAcquiredYear(row["取得年份"] ?? row["取得日期"] ?? row.acquired_year),
+        custodian: firstText(row, ["保管單位/人", "保管人", "保管單位"]) || null,
         useful_life_years: Number.isFinite(life) && life > 0 ? life : null,
-        storage_location: String(row["存放地點"] ?? "").trim() || null,
-        status: STATUS_FROM_LABEL[String(row["狀態"] ?? "正常").trim()] || "unknown",
-        note: String(row["備註"] ?? "").trim() || null,
-      };
+        storage_location: firstText(row, ["存放地點", "存放位置"]) || null,
+        status: statusText ? (STATUS_FROM_LABEL[statusText] || null) : null,
+        note: firstText(row, ["備註"]) || null,
+      });
       const { error } = await sb.from("devices")
         .upsert(payload, { onConflict: "property_no" });
       if (error) skipped++; else ok++;
     }
     await audit("import", "devices", null, { ok, skipped });
     await loadAll();
-    setMsg("manage-msg", `✅ 匯入完成：成功 ${ok} 台，略過 ${skipped} 列（無財產編號或範例列）。`, "ok");
+    setMsg("manage-msg", `✅ 匯入完成：成功 ${ok} 台，略過 ${skipped} 列（無財產編號、範例列或財產編號重複）。`, "ok");
   } catch (e) {
     setMsg("manage-msg", "匯入失敗：" + e.message, "error");
   } finally {
