@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f766e">
+<title>海湖國小教室資訊設備盤點</title>
+<link rel="manifest" href="manifest.json">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<header class="app-header">
+  <div>
+    <h1>🏫 海湖國小教室資訊設備盤點</h1>
+    <p class="subtitle">選教室 → 拍照辨識 → 檢查儲存，兩個人同一份資料</p>
+  </div>
+  <div id="user-box" class="user-box hidden">
+    <span id="user-email"></span>
+    <span id="user-role" class="role-badge"></span>
+    <button id="btn-logout" class="btn btn-ghost btn-small" type="button">登出</button>
+  </div>
+</header>
+
+<main>
+  <!-- 未設定 config -->
+  <section id="view-setup" class="card hidden">
+    <h2>⚙️ 尚未完成設定</h2>
+    <p>這個網站還沒有連上資料庫。請依 README 把 Supabase 的
+      <code>SUPABASE_URL</code> 與 publishable / anon key（公開金鑰）填進
+      <code>site/config.js</code> 後重新部署。</p>
+    <p class="muted">注意：只能填公開金鑰，絕對不要把 service_role 金鑰或
+      Gemini 金鑰寫進網頁程式。</p>
+  </section>
+
+  <!-- 登入 -->
+  <section id="view-login" class="card hero hidden">
+    <h2>用學校帳號登入</h2>
+    <p>只限 <strong>@mail.hwes.tyc.edu.tw</strong> 學校 Google 帳號，
+      且需由資訊組長開通允許名單。</p>
+    <button id="btn-login" class="btn btn-primary btn-big" type="button">
+      使用 Google 學校帳號登入
+    </button>
+    <p id="login-msg" class="msg"></p>
+  </section>
+
+  <!-- 未開通 -->
+  <section id="view-denied" class="card hidden">
+    <h2>🚫 帳號尚未開通</h2>
+    <p id="denied-msg">你的帳號不在允許名單內，請聯絡資訊組長開通。</p>
+    <button id="btn-denied-logout" class="btn" type="button">換一個帳號登入</button>
+  </section>
+
+  <!-- 主畫面 -->
+  <div id="view-app" class="hidden">
+    <!-- 入班盤點 -->
+    <section id="tab-inventory">
+      <div class="card">
+        <div class="row-between">
+          <h2>📍 選擇教室</h2>
+          <button id="btn-refresh" class="btn btn-ghost btn-small" type="button">↻ 重新整理</button>
+        </div>
+        <div id="overview-stats" class="stats"></div>
+        <input id="room-search" class="input" type="search"
+               placeholder="搜尋教室名稱，例如：五年甲班、電腦教室">
+        <div class="row gap">
+          <input id="new-room-name" class="input grow" type="text"
+                 placeholder="到教室現場打名稱，例如：三年乙班">
+          <button id="btn-add-room" class="btn btn-primary" type="button">＋ 新增教室</button>
+        </div>
+        <div id="room-list" class="room-grid"></div>
+        <p id="rooms-empty" class="muted hidden">還沒有教室。在上面打教室名稱新增，第一間就從你站的這間開始。</p>
+      </div>
+
+      <!-- 教室內 -->
+      <div id="room-panel" class="card hidden">
+        <div class="row-between">
+          <h2 id="current-room-title">教室</h2>
+          <button id="btn-close-room" class="btn btn-ghost btn-small" type="button">✕ 關閉</button>
+        </div>
+        <div id="room-progress" class="muted"></div>
+
+        <div class="photo-actions">
+          <label class="btn btn-primary btn-huge" for="photo-camera">📷 拍攝財產標籤</label>
+          <input id="photo-camera" type="file" accept="image/*" capture="environment" hidden>
+          <label class="btn btn-huge" for="photo-album">🖼️ 從相簿選</label>
+          <input id="photo-album" type="file" accept="image/*" hidden>
+          <button id="btn-manual" class="btn btn-huge" type="button">✏️ 手動新增</button>
+        </div>
+
+        <div id="photo-preview-box" class="hidden">
+          <img id="photo-preview" alt="財產標籤照片預覽">
+          <div class="row gap">
+            <button id="btn-recognize" class="btn btn-primary grow" type="button">🤖 AI 辨識</button>
+            <button id="btn-clear-photo" class="btn" type="button">清除照片</button>
+          </div>
+          <p class="muted">AI 辨識填好的欄位會變綠色，請檢查修正後再儲存。辨識失敗也可以直接手動填。</p>
+        </div>
+
+        <form id="device-form" class="device-form">
+          <input type="hidden" id="f-device-id">
+          <label>財產編號 *
+            <input id="f-property-no" class="input" type="text" required
+                   placeholder="例如：3140101-000123" autocomplete="off">
+          </label>
+          <label>設備類型
+            <select id="f-device-type" class="input">
+              <option value="">請選擇</option>
+              <option>電腦</option><option>觸控螢幕</option><option>投影機</option>
+              <option>網路設備</option><option>Wi-Fi AP</option><option>印表機</option>
+              <option>其他</option>
+            </select>
+          </label>
+          <label>廠牌 <input id="f-brand" class="input" type="text"></label>
+          <label>型號 <input id="f-model" class="input" type="text"></label>
+          <label>序號 <input id="f-serial-no" class="input" type="text"></label>
+          <label>取得年份（民國或西元）
+            <input id="f-acquired-year" class="input" type="number" inputmode="numeric"
+                   placeholder="例如：110 或 2021">
+          </label>
+          <label>保管人 <input id="f-custodian" class="input" type="text"></label>
+          <label>狀態
+            <select id="f-status" class="input">
+              <option value="normal">正常</option>
+              <option value="faulty">故障</option>
+              <option value="repair">待修</option>
+              <option value="retired">待報廢</option>
+              <option value="unknown">待確認</option>
+            </select>
+          </label>
+          <label class="full">備註 <input id="f-note" class="input" type="text"></label>
+          <div class="row gap full">
+            <button id="btn-save-device" class="btn btn-primary btn-big grow" type="submit">✅ 儲存並完成盤點</button>
+            <button id="btn-reset-form" class="btn" type="button">清空</button>
+          </div>
+          <p id="form-msg" class="msg full"></p>
+        </form>
+
+        <h3>本教室設備</h3>
+        <div id="room-devices" class="device-list"></div>
+      </div>
+    </section>
+
+    <!-- 管理後台 -->
+    <section id="tab-manage" class="hidden">
+      <div class="card">
+        <h2>📊 管理後台</h2>
+        <div id="manage-stats" class="stats"></div>
+        <div class="row gap wrap">
+          <button id="btn-export-excel" class="btn btn-primary btn-big" type="button">⬇️ 一鍵產出 Excel</button>
+          <label class="btn btn-big" for="excel-import">⬆️ 匯入 Excel 清冊</label>
+          <input id="excel-import" type="file" accept=".xlsx,.xls,.csv" hidden>
+          <button id="btn-template" class="btn btn-big" type="button">下載匯入範本</button>
+        </div>
+        <p id="manage-msg" class="msg"></p>
+      </div>
+
+      <div class="card">
+        <h3>教室狀態</h3>
+        <div class="table-wrap"><table id="room-status-table"></table></div>
+      </div>
+
+      <div class="card">
+        <div class="row-between">
+          <h3>財產清冊</h3>
+          <input id="device-search" class="input search-input" type="search"
+                 placeholder="搜尋財產編號、型號、教室">
+        </div>
+        <div class="table-wrap"><table id="device-table"></table></div>
+      </div>
+
+      <div class="card">
+        <h3>最近盤點紀錄</h3>
+        <div id="records-list" class="records-list"></div>
+      </div>
+    </section>
+
+    <!-- LINE 提醒 -->
+    <section id="tab-line" class="hidden">
+      <div class="card">
+        <h2>💬 LINE 提醒文案</h2>
+        <p class="muted">依目前盤點資料自動產生，可修改後複製貼到 LINE。</p>
+        <textarea id="line-text" class="input" rows="12"></textarea>
+        <div class="row gap">
+          <button id="btn-copy-line" class="btn btn-primary btn-big grow" type="button">📋 複製文案</button>
+          <button id="btn-regen-line" class="btn" type="button">重新產生</button>
+        </div>
+        <p id="line-msg" class="msg"></p>
+      </div>
+    </section>
+  </div>
+</main>
+
+<nav id="bottom-nav" class="bottom-nav hidden">
+  <button data-tab="inventory" class="active" type="button">📷 入班盤點</button>
+  <button data-tab="manage" type="button">📊 管理後台</button>
+  <button data-tab="line" type="button">💬 LINE 提醒</button>
+</nav>
+
+<footer>
+  <p>海湖國小資訊組 · 參考阿凱老師開源專案
+    <a href="https://github.com/cagoooo/smes-inventory" target="_blank" rel="noopener">cagoooo/smes-inventory</a>
+    （MIT License）改作</p>
+</footer>
+
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="config.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
