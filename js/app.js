@@ -189,6 +189,19 @@ async function loadAll() {
 }
 
 function renderAll() {
+  // 已用過的自訂設備類型自動加入建議清單，下次直接選
+  const list = $("device-type-list");
+  if (list) {
+    const known = new Set([...list.options].map((o) => o.value));
+    for (const d of devices) {
+      if (d.device_type && !known.has(d.device_type)) {
+        const opt = document.createElement("option");
+        opt.value = d.device_type;
+        list.appendChild(opt);
+        known.add(d.device_type);
+      }
+    }
+  }
   renderStats();
   renderRooms();
   renderRoomPanel();
