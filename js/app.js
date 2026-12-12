@@ -293,7 +293,7 @@ function renderRoomPanel() {
       <div class="meta">
         ${escapeHtml([d.brand, d.model].filter(Boolean).join(" ") || "廠牌型號未填")}
         ${d.acquired_year ? `・取得年份 ${d.acquired_year}` : ""}
-        ${d.custodian ? `・保管人 ${escapeHtml(d.custodian)}` : ""}<br>
+        ${d.custodian ? `・保管單位/人 ${escapeHtml(d.custodian)}` : ""}${d.useful_life_years ? `・使用年限 ${d.useful_life_years} 年` : ""}${d.storage_location ? `・存放地點 ${escapeHtml(d.storage_location)}` : ""}<br>
         最後盤點：${fmtTime(d.last_inventoried_at)}
         ${d.last_inventoried_by ? `（${escapeHtml(d.last_inventoried_by)}）` : ""}
         ${d.note ? `<br>備註：${escapeHtml(d.note)}` : ""}
@@ -372,6 +372,9 @@ async function recognizePhoto() {
     markAiFilled("f-serial-no", data.serialNo);
     markAiFilled("f-acquired-year", data.acquiredYear);
     if (data.deviceType) markAiFilled("f-device-type", data.deviceType);
+    markAiFilled("f-custodian", data.custodian);
+    markAiFilled("f-useful-life", data.usefulLifeYears);
+    markAiFilled("f-storage-location", data.storageLocation);
     setMsg("form-msg", "AI 辨識完成，綠色欄位請檢查修正後再儲存。", "ok");
   } catch (e) {
     setMsg("form-msg", "AI 辨識連線失敗，請手動填寫後儲存。", "error");
@@ -385,6 +388,7 @@ async function recognizePhoto() {
 
 function readForm() {
   const year = parseInt($("f-acquired-year").value, 10);
+  const life = parseInt($("f-useful-life").value, 10);
   return {
     property_no: $("f-property-no").value.trim(),
     device_type: $("f-device-type").value || null,
@@ -393,6 +397,8 @@ function readForm() {
     serial_no: $("f-serial-no").value.trim() || null,
     acquired_year: Number.isFinite(year) ? year : null,
     custodian: $("f-custodian").value.trim() || null,
+    useful_life_years: Number.isFinite(life) && life > 0 ? life : null,
+    storage_location: $("f-storage-location").value.trim() || null,
     status: $("f-status").value,
     note: $("f-note").value.trim() || null,
   };
@@ -417,6 +423,8 @@ function editDevice(deviceId) {
   $("f-serial-no").value = d.serial_no || "";
   $("f-acquired-year").value = d.acquired_year || "";
   $("f-custodian").value = d.custodian || "";
+  $("f-useful-life").value = d.useful_life_years || "";
+  $("f-storage-location").value = d.storage_location || "";
   $("f-status").value = d.status || "normal";
   $("f-note").value = d.note || "";
   setMsg("form-msg", `正在編輯 ${d.property_no}，儲存後會更新同一筆並記錄盤點。`);
@@ -565,11 +573,11 @@ function renderManage() {
 function renderDeviceTable() {
   const keyword = ($("device-search").value || "").trim().toLowerCase();
   const list = devices.filter((d) => !keyword ||
-    [d.property_no, d.brand, d.model, d.device_type, roomName(d.room_id)]
+    [d.property_no, d.brand, d.model, d.device_type, d.custodian, d.storage_location, roomName(d.room_id)]
       .join(" ").toLowerCase().includes(keyword));
   $("device-table").innerHTML = `
     <tr><th>教室</th><th>財產編號</th><th>類型</th><th>廠牌型號</th>
-        <th>取得年份</th><th>機齡</th><th>保管人</th><th>狀態</th><th>最後盤點</th></tr>
+        <th>取得年份</th><th>機齡</th><th>使用年限</th><th>保管單位/人</th><th>存放地點</th><th>狀態</th><th>最後盤點</th></tr>
     ${list.map((d) => `<tr>
       <td>${escapeHtml(roomName(d.room_id))}</td>
       <td>${escapeHtml(d.property_no)}</td>
@@ -577,10 +585,12 @@ function renderDeviceTable() {
       <td>${escapeHtml([d.brand, d.model].filter(Boolean).join(" "))}</td>
       <td>${d.acquired_year ?? ""}</td>
       <td>${deviceAge(d.acquired_year) ?? ""}${ageBadge(d.acquired_year)}</td>
+      <td>${d.useful_life_years ? d.useful_life_years + " 年" : ""}</td>
       <td>${escapeHtml(d.custodian || "")}</td>
+      <td>${escapeHtml(d.storage_location || "")}</td>
       <td>${statusBadge(d.status)}</td>
       <td>${fmtTime(d.last_inventoried_at)}</td>
-    </tr>`).join("") || '<tr><td colspan="9">尚無設備紀錄</td></tr>'}`;
+    </tr>`).join("") || '<tr><td colspan="11">尚無設備紀錄</td></tr>'}`;
 }
 
 /* ---------------- Excel 匯出 / 匯入 ---------------- */
@@ -595,7 +605,9 @@ function deviceRow(d) {
     "序號": d.serial_no || "",
     "取得年份": d.acquired_year ?? "",
     "機齡": deviceAge(d.acquired_year) ?? "",
-    "保管人": d.custodian || "",
+    "使用年限": d.useful_life_years ?? "",
+    "保管單位/人": d.custodian || "",
+    "存放地點": d.storage_location || "",
     "狀態": STATUS_LABEL[d.status] || d.status,
     "最後盤點時間": d.last_inventoried_at ? fmtTime(d.last_inventoried_at) : "",
     "最後盤點者": d.last_inventoried_by || "",
@@ -649,7 +661,8 @@ function downloadTemplate() {
   const wb = window.XLSX.utils.book_new();
   window.XLSX.utils.book_append_sheet(wb, window.XLSX.utils.json_to_sheet([{
     "教室": "範例教室（請刪除）", "財產編號": "範例-001", "設備類型": "電腦",
-    "廠牌": "", "型號": "", "序號": "", "取得年份": 110, "保管人": "",
+    "廠牌": "", "型號": "", "序號": "", "取得年份": 110, "使用年限": 5,
+    "保管單位/人": "", "存放地點": "",
     "狀態": "正常", "備註": "範例列，匯入前請刪除",
   }]), "設備清單");
   window.XLSX.writeFile(wb, "海湖盤點匯入範本.xlsx");
@@ -692,6 +705,7 @@ async function importExcel(file) {
         roomId = room.id;
       }
       const year = parseInt(row["取得年份"] ?? row.acquired_year, 10);
+      const life = parseInt(row["使用年限"] ?? row.useful_life_years, 10);
       const payload = {
         property_no: propertyNo,
         room_id: roomId,
@@ -700,7 +714,9 @@ async function importExcel(file) {
         model: String(row["型號"] ?? "").trim() || null,
         serial_no: String(row["序號"] ?? "").trim() || null,
         acquired_year: Number.isFinite(year) ? year : null,
-        custodian: String(row["保管人"] ?? "").trim() || null,
+        custodian: String(row["保管單位/人"] ?? row["保管人"] ?? "").trim() || null,
+        useful_life_years: Number.isFinite(life) && life > 0 ? life : null,
+        storage_location: String(row["存放地點"] ?? "").trim() || null,
         status: STATUS_FROM_LABEL[String(row["狀態"] ?? "正常").trim()] || "unknown",
         note: String(row["備註"] ?? "").trim() || null,
       };
