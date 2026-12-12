@@ -102,13 +102,17 @@
             <input id="f-property-no" class="input" type="text" required
                    placeholder="例如：3140101-000123" autocomplete="off">
           </label>
-          <label>設備類型
-            <select id="f-device-type" class="input">
-              <option value="">請選擇</option>
-              <option>電腦</option><option>觸控螢幕</option><option>投影機</option>
-              <option>網路設備</option><option>Wi-Fi AP</option><option>印表機</option>
-              <option>其他</option>
-            </select>
+          <label>設備類型（可選或自己打）
+            <input id="f-device-type" class="input" type="text" list="device-type-list"
+                   placeholder="例如：電腦、行動電話機" autocomplete="off">
+            <datalist id="device-type-list">
+              <option value="電腦"></option><option value="觸控螢幕"></option>
+              <option value="投影機"></option><option value="網路設備"></option>
+              <option value="Wi-Fi AP"></option><option value="印表機"></option>
+              <option value="平板"></option><option value="行動電話機"></option>
+              <option value="電視"></option><option value="音響"></option>
+              <option value="其他"></option>
+            </datalist>
           </label>
           <label>廠牌 <input id="f-brand" class="input" type="text"></label>
           <label>型號 <input id="f-model" class="input" type="text"></label>
